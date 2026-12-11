@@ -559,3 +559,5 @@ VAT,VAT
 "Address not found.","Address not found."
 "The search criteria filter field is invalid.","The search criteria filter field is invalid."
 "The search criteria sort field is invalid.","The search criteria sort field is invalid."
+"Assign Guest Orders to Accounts Created via GraphQL without Email Confirmation","Assign Guest Orders to Accounts Created via GraphQL without Email Confirmation"
+"When enabled, guest orders placed with the same email address are assigned to an account created via GraphQL right after signup, although the customer has not proven that they own the email address. When email confirmation is required, guest orders are assigned after the account is confirmed.","When enabled, guest orders placed with the same email address are assigned to an account created via GraphQL right after signup, although the customer has not proven that they own the email address. When email confirmation is required, guest orders are assigned after the account is confirmed."

@@ -12,12 +12,16 @@ use Magento\Checkout\Test\Fixture\SetDeliveryMethod as SetDeliveryMethodFixture;
 use Magento\Checkout\Test\Fixture\SetGuestEmail as SetGuestEmailFixture;
 use Magento\Checkout\Test\Fixture\SetPaymentMethod as SetPaymentMethodFixture;
 use Magento\Checkout\Test\Fixture\SetShippingAddress as SetShippingAddressFixture;
+use Magento\Customer\Api\CustomerRepositoryInterface;
 use Magento\Customer\Test\Fixture\Customer;
 use Magento\Framework\App\Config\ScopeConfigInterface;
+use Magento\Framework\Registry;
 use Magento\Integration\Api\CustomerTokenServiceInterface;
 use Magento\Quote\Model\QuoteIdToMaskedQuoteIdInterface;
 use Magento\Quote\Test\Fixture\AddProductToCart as AddProductToCartFixture;
 use Magento\Quote\Test\Fixture\GuestCart as GuestCartFixture;
+use Magento\Sales\Model\Order;
+use Magento\Sales\Model\OrderFactory;
 use Magento\TestFramework\Fixture\Config;
 use Magento\TestFramework\Fixture\DataFixture;
 use Magento\TestFramework\Fixture\DataFixtureStorageManager;
@@ -27,6 +31,14 @@ use Magento\Catalog\Test\Fixture\Product as ProductFixture;
 
 class MergeGuestOrderTest extends GraphQlAbstract
 {
+    private const XML_PATH_MERGE_WITHOUT_CONFIRMATION =
+        'customer/create_account/graphql_merge_guest_orders_without_confirmation';
+
+    /**
+     * @var string[]
+     */
+    private array $createdCustomerEmails = [];
+
     /**
      * @var QuoteIdToMaskedQuoteIdInterface
      */
@@ -50,7 +62,31 @@ class MergeGuestOrderTest extends GraphQlAbstract
         $scopeConfig->clean();
     }
 
+    /**
+     * @inheritdoc
+     */
+    protected function tearDown(): void
+    {
+        $objectManager = Bootstrap::getObjectManager();
+        /** @var Registry $registry */
+        $registry = $objectManager->get(Registry::class);
+        $registry->unregister('isSecureArea');
+        $registry->register('isSecureArea', true);
+        $customerRepository = $objectManager->get(CustomerRepositoryInterface::class);
+        foreach ($this->createdCustomerEmails as $email) {
+            try {
+                $customerRepository->delete($customerRepository->get($email));
+            } catch (\Exception $exception) {
+                // The customer was not created
+                continue;
+            }
+        }
+        $registry->unregister('isSecureArea');
+        parent::tearDown();
+    }
+
     #[
+        Config(self::XML_PATH_MERGE_WITHOUT_CONFIRMATION, 1),
         DataFixture(ProductFixture::class, as: 'product'),
         DataFixture(GuestCartFixture::class, ['reserved_order_id' => 'test_quote'], as: 'cart'),
         DataFixture(SetGuestEmailFixture::class, ['cart_id' => '$cart.id$']),
@@ -73,6 +109,7 @@ class MergeGuestOrderTest extends GraphQlAbstract
         // Create account with guest email id
         $query = $this->getCreateAccountQuery($guestEmail);
         $this->graphQlMutation($query);
+        $this->createdCustomerEmails[] = $guestEmail;
 
         // Fetch guest order after create account
         $orderNumber = $placeOrderResponse['placeOrder']['orderV2']['number'];
@@ -84,6 +121,72 @@ class MergeGuestOrderTest extends GraphQlAbstract
         $this->assertEquals(1, count($guestCustomerOrder));
         $this->assertEquals($guestEmail, $guestCustomerOrder[0]['email']);
         $this->assertEquals($orderNumber, $guestCustomerOrder[0]['number']);
+    }
+
+    #[
+        Config(self::XML_PATH_MERGE_WITHOUT_CONFIRMATION, 0),
+        DataFixture(ProductFixture::class, as: 'product'),
+        DataFixture(GuestCartFixture::class, ['reserved_order_id' => 'test_quote'], as: 'cart'),
+        DataFixture(SetGuestEmailFixture::class, ['cart_id' => '$cart.id$']),
+        DataFixture(AddProductToCartFixture::class, ['cart_id' => '$cart.id$', 'product_id' => '$product.id$']),
+        DataFixture(SetBillingAddressFixture::class, ['cart_id' => '$cart.id$']),
+        DataFixture(SetShippingAddressFixture::class, ['cart_id' => '$cart.id$']),
+        DataFixture(SetDeliveryMethodFixture::class, ['cart_id' => '$cart.id$']),
+        DataFixture(SetPaymentMethodFixture::class, ['cart_id' => '$cart.id$']),
+    ]
+    public function testGuestOrderIsNotMergedInCreateAccountWithoutConfirmationByDefault(): void
+    {
+        $placeOrderResponse = $this->placeGuestOrder();
+        $guestEmail = $placeOrderResponse['placeOrder']['orderV2']['email'];
+
+        $this->graphQlMutation($this->getCreateAccountQuery($guestEmail));
+        $this->createdCustomerEmails[] = $guestEmail;
+
+        $response = $this->graphQlQuery($this->getCustomerOrderQuery(), [], '', $this->getHeaderMap($guestEmail));
+        $this->assertSame([], $response['customer']['orders']['items']);
+        $this->assertTrue(
+            (bool)$this->loadOrder($placeOrderResponse['placeOrder']['orderV2']['number'])->getCustomerIsGuest()
+        );
+    }
+
+    #[
+        Config('customer/create_account/confirm', 1),
+        DataFixture(ProductFixture::class, as: 'product'),
+        DataFixture(GuestCartFixture::class, ['reserved_order_id' => 'test_quote'], as: 'cart'),
+        DataFixture(SetGuestEmailFixture::class, ['cart_id' => '$cart.id$']),
+        DataFixture(AddProductToCartFixture::class, ['cart_id' => '$cart.id$', 'product_id' => '$product.id$']),
+        DataFixture(SetBillingAddressFixture::class, ['cart_id' => '$cart.id$']),
+        DataFixture(SetShippingAddressFixture::class, ['cart_id' => '$cart.id$']),
+        DataFixture(SetDeliveryMethodFixture::class, ['cart_id' => '$cart.id$']),
+        DataFixture(SetPaymentMethodFixture::class, ['cart_id' => '$cart.id$']),
+    ]
+    public function testGuestOrderIsMergedAfterAccountConfirmation(): void
+    {
+        $placeOrderResponse = $this->placeGuestOrder();
+        $guestEmail = $placeOrderResponse['placeOrder']['orderV2']['email'];
+        $orderNumber = $placeOrderResponse['placeOrder']['orderV2']['number'];
+
+        $this->graphQlMutation($this->getCreateAccountQuery($guestEmail));
+        $this->createdCustomerEmails[] = $guestEmail;
+        $this->assertTrue(
+            (bool)$this->loadOrder($orderNumber)->getCustomerIsGuest(),
+            'Guest orders must not be assigned before the account is confirmed.'
+        );
+
+        $confirmationKey = Bootstrap::getObjectManager()->get(CustomerRepositoryInterface::class)
+            ->get($guestEmail)
+            ->getConfirmation();
+        $this->graphQlMutation($this->getConfirmEmailQuery($guestEmail, (string)$confirmationKey));
+
+        $response = $this->graphQlQuery(
+            $this->getCustomerOrderQuery($orderNumber),
+            [],
+            '',
+            $this->getHeaderMap($guestEmail)
+        );
+        $customerOrders = $response['customer']['orders']['items'];
+        $this->assertCount(1, $customerOrders);
+        $this->assertEquals($orderNumber, $customerOrders[0]['number']);
     }
 
     #[
@@ -120,6 +223,46 @@ class MergeGuestOrderTest extends GraphQlAbstract
 
         $this->assertEquals(1, count($customerOrder));
         $this->assertEquals($customerEmail, $customerOrder[0]['email']);
+    }
+
+    /**
+     * Place the order of the guest cart from the data fixtures
+     *
+     * @return array
+     */
+    private function placeGuestOrder(): array
+    {
+        $cart = DataFixtureStorageManager::getStorage()->get('cart');
+        $maskedQuoteId = $this->quoteIdToMaskedQuoteIdInterface->execute((int) $cart->getId());
+
+        return $this->graphQlMutation($this->getPlaceOrderQuery($maskedQuoteId));
+    }
+
+    /**
+     * @param string $incrementId
+     * @return Order
+     */
+    private function loadOrder(string $incrementId): Order
+    {
+        return Bootstrap::getObjectManager()->get(OrderFactory::class)->create()->loadByIncrementId($incrementId);
+    }
+
+    /**
+     * @param string $email
+     * @param string $confirmationKey
+     * @return string
+     */
+    private function getConfirmEmailQuery(string $email, string $confirmationKey): string
+    {
+        return <<<QUERY
+mutation {
+  confirmEmail(input: {email: "{$email}", confirmation_key: "{$confirmationKey}"}) {
+    customer {
+      email
+    }
+  }
+}
+QUERY;
     }
 
     private function getCustomerOrderQuery(string $orderNumber = '')

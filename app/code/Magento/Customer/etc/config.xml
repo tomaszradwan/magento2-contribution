@@ -14,6 +14,7 @@
             <create_account>
                 <auto_group_assign>0</auto_group_assign>
                 <confirm>0</confirm>
+                <graphql_merge_guest_orders_without_confirmation>0</graphql_merge_guest_orders_without_confirmation>
                 <default_group>1</default_group>
                 <tax_calculation_address_type>billing</tax_calculation_address_type>
                 <email_identity>general</email_identity>

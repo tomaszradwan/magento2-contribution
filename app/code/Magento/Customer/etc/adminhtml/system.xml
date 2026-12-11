@@ -111,6 +111,14 @@
                     <label>Require Emails Confirmation</label>
                     <source_model>Magento\Config\Model\Config\Source\Yesno</source_model>
                 </field>
+                <field id="graphql_merge_guest_orders_without_confirmation" translate="label comment" type="select" sortOrder="95" showInDefault="1" showInWebsite="1" canRestore="1">
+                    <label>Assign Guest Orders to Accounts Created via GraphQL without Email Confirmation</label>
+                    <comment>When enabled, guest orders placed with the same email address are assigned to an account created via GraphQL right after signup, although the customer has not proven that they own the email address. When email confirmation is required, guest orders are assigned after the account is confirmed.</comment>
+                    <source_model>Magento\Config\Model\Config\Source\Yesno</source_model>
+                    <depends>
+                        <field id="confirm">0</field>
+                    </depends>
+                </field>
                 <field id="email_confirmation_template" translate="label comment" type="select" sortOrder="100" showInDefault="1" showInWebsite="1" showInStore="1" canRestore="1">
                     <label>Confirmation Link Email</label>
                     <comment>Email template chosen based on theme fallback when "Default" option is selected.</comment>
